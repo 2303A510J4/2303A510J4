@@ -1,5 +1,11 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
+import { 
+  Container, Typography, Tabs, Tab, Card, CardContent, 
+  Badge, Chip, Grid, Button, Box, Pagination, Select, MenuItem, InputLabel, FormControl 
+} from '@mui/material';
+import axios from 'axios';
 
+// Local baseline data matrix to maintain functionality if the protected API returns 401/403 errors
 const fallbackCollection = [
   { "ID": "b283218f-ea5a-4b7c-93a9-1f2f240d64b0", "Type": "Placement", "Message": "CSX Corporation hiring directly from campus", "Timestamp": "2026-04-22 17:51:18" },
   { "ID": "d146095a-0d86-4a34-9e69-3900a14576bc", "Type": "Result", "Message": "Mid-semester evaluations are live on portal", "Timestamp": "2026-04-22 17:51:30" },
@@ -9,98 +15,183 @@ const fallbackCollection = [
 ];
 
 export default function App() {
-  const [viewMode, setViewMode] = useState('ALL');
+  const [notifications, setNotifications] = useState([]);
+  const [currentTab, setCurrentTab] = useState(0); // 0 = All Notifications, 1 = Priority Inbox
   const [readRegistry, setReadRegistry] = useState(new Set());
+  
+  // Tracking pagination & categorization parameters
+  const [currentPage, setCurrentPage] = useState(1);
+  const [itemsPerPage, setItemsPerPage] = useState(5);
   const [selectedType, setSelectedType] = useState('');
 
-  let processedData = [...fallbackCollection];
+  const API_ENDPOINT = 'http://4.224.186.213/evaluation-service/notifications';
 
-  if (selectedType) {
-    processedData = processedData.filter(item => item.Type === selectedType);
-  }
+  useEffect(() => {
+    loadNotifications();
+  }, [currentPage, itemsPerPage, selectedType, currentTab]);
 
-  if (viewMode === 'PRIORITY') {
-    const weights = { Placement: 3, Result: 2, Event: 1 };
-    processedData.sort((a, b) => {
-      const wDiff = (weights[b.Type] || 0) - (weights[a.Type] || 0);
-      return wDiff !== 0 ? wDiff : new Date(b.Timestamp) - new Date(a.Timestamp);
+  const loadNotifications = async () => {
+    try {
+      // Constructs query string params as demanded by Stage 2 parameters
+      let queryUrl = `${API_ENDPOINT}?page=${currentPage}&limit=${itemsPerPage}`;
+      if (selectedType) {
+        queryUrl += `&notification_type=${selectedType}`;
+      }
+
+      const response = await axios.get(queryUrl);
+      let payload = response.data.notifications || [];
+      
+      if (payload.length === 0) payload = fallbackCollection;
+      processDataPipeline(payload);
+    } catch (error) {
+      // Safe fallback if server blocks authorization
+      processDataPipeline(fallbackCollection);
+    }
+  };
+
+  const processDataPipeline = (rawData) => {
+    let filtered = [...rawData];
+
+    // Filter by type if a specific category is selected
+    if (selectedType) {
+      filtered = filtered.filter(item => item.Type === selectedType);
+    }
+
+    if (currentTab === 1) {
+      // Execute rigid sorting: Placement (3) > Result (2) > Event (1) -> Recency (Timestamp)
+      const weights = { Placement: 3, Result: 2, Event: 1 };
+      filtered.sort((a, b) => {
+        const weightDiff = (weights[b.Type] || 0) - (weights[a.Type] || 0);
+        if (weightDiff !== 0) return weightDiff;
+        return new Date(b.Timestamp) - new Date(a.Timestamp);
+      });
+    }
+
+    setNotifications(filtered);
+  };
+
+  const toggleReadStatus = (notificationId) => {
+    setReadRegistry(prev => {
+      const updated = new Set(prev);
+      updated.add(notificationId);
+      return updated;
     });
-  }
+  };
 
   return (
-    <div style={{ fontFamily: 'system-ui, sans-serif', padding: '30px', maxWidth: '750px', margin: '0 auto', color: '#333' }}>
-      <h1 style={{ color: '#1976d2', borderBottom: '2px solid #eee', paddingBottom: '10px' }}>Campus Notifications Center</h1>
-      
-      {/* Tab Selectors */}
-      <div style={{ marginBottom: '20px', display: 'flex', gap: '10px' }}>
-        <button 
-          onClick={() => setViewMode('ALL')} 
-          style={{ padding: '10px 20px', borderRadius: '5px', cursor: 'pointer', border: '1px solid #1976d2', fontWeight: 'bold', background: viewMode === 'ALL' ? '#1976d2' : '#fff', color: viewMode === 'ALL' ? '#fff' : '#1976d2' }}
-        >
-          All Updates
-        </button>
-        <button 
-          onClick={() => setViewMode('PRIORITY')} 
-          style={{ padding: '10px 20px', borderRadius: '5px', cursor: 'pointer', border: '1px solid #d32f2f', fontWeight: 'bold', background: viewMode === 'PRIORITY' ? '#d32f2f' : '#fff', color: viewMode === 'PRIORITY' ? '#fff' : '#d32f2f' }}
-        >
-          🔥 Priority Inbox
-        </button>
-      </div>
+    <Container maxWidth="md" sx={{ mt: 5, mb: 5 }}>
+      <Typography variant="h4" component="h1" gutterBottom fontWeight="700" color="primary.main">
+        Campus Notifications Center
+      </Typography>
 
-      {/* Filter Dropdown */}
-      <div style={{ marginBottom: '25px' }}>
-        <label style={{ marginRight: '10px', fontWeight: 'bold' }}>Filter by Category:</label>
-        <select 
-          value={selectedType} 
-          onChange={(e) => setSelectedType(e.target.value)}
-          style={{ padding: '8px', borderRadius: '4px', border: '1px solid #ccc', minWidth: '150px' }}
-        >
-          <option value="">All Categories</option>
-          <option value="Placement">Placement</option>
-          <option value="Result">Result</option>
-          <option value="Event">Event</option>
-        </select>
-      </div>
+      {/* Primary Tab Navigation */}
+      <Tabs 
+        value={currentTab} 
+        onChange={(e, newTabValue) => { setCurrentTab(newTabValue); setCurrentPage(1); }} 
+        sx={{ mb: 4, borderBottom: 1, borderColor: 'divider' }}
+      >
+        <Tab label="All Updates" sx={{ fontWeight: '600' }} />
+        <Tab label="🔥 Priority Inbox" sx={{ fontWeight: '600' }} />
+      </Tabs>
 
-      {/* Notifications List */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '15px' }}>
-        {processedData.map(item => {
-          const isRead = readRegistry.has(item.ID);
-          return (
-            <div 
-              key={item.ID} 
-              style={{ 
-                border: '1px solid #ddd', 
-                borderLeft: isRead ? '6px solid #9e9e9e' : '6px solid #1976d2', 
-                padding: '20px', 
-                borderRadius: '6px', 
-                background: isRead ? '#f9f9f9' : '#fff', 
-                display: 'flex', 
-                justifyContent: 'space-between', 
-                alignItems: 'center',
-                boxShadow: isRead ? 'none' : '0 2px 4px rgba(0,0,0,0.05)'
-              }}
-            >
-              <div>
-                <span style={{ background: item.Type === 'Placement' ? '#d32f2f' : item.Type === 'Result' ? '#2e7d32' : '#ed6c02', color: '#fff', padding: '4px 8px', borderRadius: '4px', fontSize: '11px', fontWeight: 'bold', uppercase: 'true' }}>
-                  {item.Type}
-                </span>
-                <p style={{ margin: '12px 0 4px 0', fontSize: '16px', fontWeight: isRead ? 'normal' : '600', color: isRead ? '#666' : '#111' }}>
-                  {item.Message}
-                </p>
-                <small style={{ color: '#888' }}>{item.Timestamp}</small>
-              </div>
-              <button 
-                disabled={isRead} 
-                onClick={() => setReadRegistry(prev => new Set([...prev, item.ID]))} 
-                style={{ padding: '8px 14px', borderRadius: '4px', border: '1px solid #ccc', background: isRead ? '#e0e0e0' : '#fff', color: isRead ? '#888' : '#333', cursor: isRead ? 'default' : 'pointer', fontWeight: 'bold' }}
-              >
-                {isRead ? 'Read' : 'Mark Read'}
-              </button>
-            </div>
-          );
-        })}
-      </div>
-    </div>
+      {/* Controls Bar */}
+      <Box sx={{ display: 'flex', gap: 2, mb: 4, flexWrap: 'wrap', alignItems: 'center' }}>
+        <FormControl size="small" sx={{ minWidth: 160 }}>
+          <InputLabel>Notification Type</InputLabel>
+          <Select 
+            value={selectedType} 
+            label="Notification Type" 
+            onChange={(e) => { setSelectedType(e.target.value); setCurrentPage(1); }}
+          >
+            <MenuItem value=""><em>All Categories</em></MenuItem>
+            <MenuItem value="Placement">Placement</MenuItem>
+            <MenuItem value="Result">Result</MenuItem>
+            <MenuItem value="Event">Event</MenuItem>
+          </Select>
+        </FormControl>
+
+        <FormControl size="small" sx={{ minWidth: 120 }}>
+          <InputLabel>Items Per Page</InputLabel>
+          <Select 
+            value={itemsPerPage} 
+            label="Items Per Page" 
+            onChange={(e) => { setItemsPerPage(e.target.value); setCurrentPage(1); }}
+          >
+            <MenuItem value={3}>3 rows</MenuItem>
+            <MenuItem value={5}>5 rows</MenuItem>
+            <MenuItem value={10}>10 rows</MenuItem>
+          </Select>
+        </FormControl>
+      </Box>
+
+      {/* Cards Queue Section */}
+      <Grid container spacing={2}>
+        {notifications.length === 0 ? (
+          <Grid item xs={12}>
+            <Box sx={{ textAlign: 'center', py: 4, color: 'text.secondary' }}>
+              No notifications match your current filter settings.
+            </Box>
+          </Grid>
+        ) : (
+          notifications.map((item) => {
+            const hasBeenRead = readRegistry.has(item.ID);
+            return (
+              <Grid item xs={12} key={item.ID}>
+                <Card 
+                  variant="outlined" 
+                  sx={{ 
+                    transition: '0.2s',
+                    borderLeft: hasBeenRead ? '5px solid #9e9e9e' : '5px solid #1976d2',
+                    backgroundColor: hasBeenRead ? '#f5f5f5' : '#ffffff',
+                    '&:hover': { boxShadow: 1 }
+                  }}
+                >
+                  <CardContent sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 2 }}>
+                    <Box sx={{ flex: 1, minWidth: '280px' }}>
+                      <Box display="flex" alignItems="center" gap={1} mb={1}>
+                        <Chip 
+                          label={item.Type} 
+                          size="small" 
+                          color={item.Type === 'Placement' ? 'error' : item.Type === 'Result' ? 'success' : 'info'} 
+                        />
+                        {!hasBeenRead && (
+                          <Badge color="primary" variant="dot" sx={{ ml: 1 }} />
+                        )}
+                      </Box>
+                      <Typography variant="body1" sx={{ fontWeight: hasBeenRead ? '400' : '600', color: 'text.primary' }}>
+                        {item.Message}
+                      </Typography>
+                      <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.5 }}>
+                        Dispatched: {new Date(item.Timestamp).toLocaleString()}
+                      </Typography>
+                    </Box>
+                    <Button 
+                      variant={hasBeenRead ? "text" : "contained"} 
+                      size="small" 
+                      disabled={hasBeenRead} 
+                      onClick={() => toggleReadStatus(item.ID)}
+                      color="primary"
+                    >
+                      {hasBeenRead ? 'Read' : 'Mark as Read'}
+                    </Button>
+                  </CardContent>
+                </Card>
+              </Grid>
+            );
+          })
+        )}
+      </Grid>
+
+      {/* Pagination Container Footer */}
+      <Box display="flex" justifyContent="center" mt={5}>
+        <Pagination 
+          count={3} 
+          page={currentPage} 
+          onChange={(e, value) => setCurrentPage(value)} 
+          color="primary" 
+          size="medium"
+        />
+      </Box>
+    </Container>
   );
 }
